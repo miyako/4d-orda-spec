@@ -15,8 +15,15 @@ Rules, test vectors and a mock server for libraries that query and update a 4D d
 
 All are working prototypes.
 
-**Not yet verified against a real 4D server.** The mock was written from 4D's public documentation. To check
-a server, run `python3 -m orda.probe` from `orda-python`.
+**Partly verified against a real 4D server.** The mock was written from 4D's public documentation. On 26 December
+2026 `python3 -m orda.probe`, from `orda-python`, confirmed the points below on one server, older than 21 R4 and
+without a login. Run it against yours.
+
+- Confirmed: `$catalog/$all` with `supportJSONEntityKey`, `Class[key]`, `$attributes`, paging through an entity set,
+  the older `$method=release` as a fallback, bound numbers, `'` around `$filter` with `\u0027` and `\u0022` inside,
+  sorting, filtering and combining entity sets, `INTERSECT`, `$queryplan` with `$querypath`, `$compute`, `$distinct`,
+  and errors reported as HTTP 500 with an `errCode`.
+- Not yet: bound text and dates, `@` against `===`, every kind of write, locks, files, functions, login and sessions.
 
 These are native clients: PDO-style API, 4D query syntax, no SQL. They are not PDO, ADO.NET or ODBC drivers.
 
@@ -95,13 +102,9 @@ Sources: 4D's release notes, documentation and blog. Detect features where possi
 
 - * dates bound in `$params` are sent as `YYYY-MM-DDT00:00:00Z`; a server's time zone could shift the day
 - * `===` over REST: documented for ORDA `query()`, absent from the REST comparator table
-- * `'` rather than `"` around `$filter`, with `\u0027` for quotes inside it
 - the response shape of a multi-entity save; `__ENTITIES` and a bare list are both accepted
 - non-atomic `save_many`: one failure raises, although other items may have been saved. The payload is on the exception
 - 4D Time attributes are returned as sent, with no conversion
-- * `$filter` on an existing entity set together with `$method=entityset`: documented separately, combined by 4D's web client
-- * whether `$queryplan` and `$querypath` can be asked for in one request
-- * the shape of an `INTERSECT` reply; a bare boolean and `{"result": ...}` are both accepted
 - whether entity sets survive a new login; until known, treat a Selection as lost with its session
 - how `long64` values beyond 2^53 are written by the server
 - brackets in `Class[key]`: Swift's `URL` can only send them as `%5B` and `%5D`; all other clients send them as they are
