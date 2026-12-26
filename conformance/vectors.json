@@ -6,7 +6,9 @@
     {"name": "colon inside a literal is not a placeholder", "filter": "t = 'at :noon' AND a = :x", "params": {"x": true}, "query": "$filter='t%20%3D%20%5Cu0027at%20%3Anoon%5Cu0027%20AND%20a%20%3D%20%3A1'&$params='%5Btrue%5D'"},
     {"name": "quotes in a value use \\u0027 and \\u0022", "filter": "n = :1", "params": ["O'Re\"illy"], "query": "$filter='n%20%3D%20%3A1'&$params='%5B%22O%5Cu0027Re%5Cu0022illy%22%5D'"},
     {"name": "value ending in a backslash", "filter": "p = :1", "params": ["C:\\"], "query": "$filter='p%20%3D%20%3A1'&$params='%5B%22C%3A%5C%5C%22%5D'"},
-    {"name": "unicode and url metacharacters", "filter": "n = :1", "params": ["é&#+"], "query": "$filter='n%20%3D%20%3A1'&$params='%5B%22%5Cu00e9%26%23%2B%22%5D'"}
+    {"name": "unicode and url metacharacters", "filter": "n = :1", "params": ["é&#+"], "query": "$filter='n%20%3D%20%3A1'&$params='%5B%22%5Cu00e9%26%23%2B%22%5D'"},
+    {"name": "beyond the basic plane, and html characters", "filter": "n = :1", "params": ["😀<>/"], "query": "$filter='n%20%3D%20%3A1'&$params='%5B%22%5Cud83d%5Cude00%3C%3E%2F%22%5D'"},
+    {"name": "exact integers, booleans, null, nested values", "filter": "n = :1", "params": [[9007199254740993, false, null, {"a": "b"}]], "query": "$filter='n%20%3D%20%3A1'&$params='%5B%5B9007199254740993%2Cfalse%2Cnull%2C%7B%22a%22%3A%22b%22%7D%5D%5D'"}
   ],
   "bind_errors": [
     {"name": "missing named value", "filter": "a = :x", "params": {}},

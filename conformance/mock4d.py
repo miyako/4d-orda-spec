@@ -4,6 +4,12 @@ It proves that clients agree with each other and with the documentation. It does
 agree with a real 4D server: run `python3 -m orda.probe` from orda-python for that.
 
     python3 mock4d.py [port] [--legacy]     --legacy: no $release, no JSON entity keys (before 21 R4)
+
+It prints its address on the first line. Test controls, which a real server does not have:
+
+    GET /mock/reset     fresh data, no sessions, two seats
+    GET /mock/expire    forget every session, as after a timeout
+    GET /mock/state     {"seats": logged-in sessions, "sets": entity sets held, "requests": count}
 """
 import copy
 import json
@@ -23,7 +29,7 @@ CATALOG = {"dataClasses": [
         attr("staff", "EmployeeSelection", "relatedEntities", path="employer")]},
     {"name": "Employee", "collectionName": "EmployeeSelection", "key": [{"name": "ID"}], "attributes": [
         attr("ID", "long", identifying=True), attr("lastName", "string"), attr("email", "string"),
-        attr("salary", "number"), attr("hired", "date"), attr("photo", "image"),
+        attr("salary", "number"), attr("badge", "long64"), attr("hired", "date"), attr("photo", "image"),
         attr("employer", "Company", "relatedEntity", path="Company")]}]}
 
 class Fault(Exception):
@@ -46,7 +52,7 @@ class Store:
         self.data = {
             "Company": {str(i): {"ID": i, "name": n, "__STAMP": 1} for i, n in ((1, "Acme"), (2, "Globex"))},
             "Employee": {str(i): {"ID": i, "lastName": names[(i - 1) % 6], "email": "u%d@x.org" % i,
-                                  "salary": 1000 * i, "hired": "%d!2!2020" % i, "photo": None,
+                                  "salary": 1000 * i, "badge": 9007199254740992 + i, "hired": "%d!2!2020" % i, "photo": None,
                                   "employer": str(1 + i % 2), "__STAMP": 1} for i in range(1, 26)}}
 
     # filter: comparisons joined left to right by AND / OR, as far as the tests need
@@ -73,7 +79,7 @@ class Store:
             right = right.strip("'\"")
         left, right = self.iso(left), self.iso(right)
         if isinstance(left, (int, float)):
-            right = float(right)
+            right = right if isinstance(right, (int, float)) else float(right)
         elif isinstance(left, str):
             left, right = left.lower(), str(right).lower()
         if op in ("=", "==", "!=") and isinstance(right, str) and "@" in right:   # 4D's wildcard
@@ -176,6 +182,8 @@ class Store:
 def make_handler(store):
     class Handler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
+        wbufsize = -1       # send headers and body together
+        disable_nagle_algorithm = True
 
         def log_message(self, *args):
             pass
@@ -187,6 +195,8 @@ def make_handler(store):
                 store.log.append(self.command + " " + unquote(self.path))
                 self.sid = dict(c.strip().split("=", 1) for c in self.headers.get("Cookie", "").split(";")
                                 if "=" in c).get("4DSID_Mock")
+                if path.startswith("/mock/"):
+                    return self.control(path[6:])
                 fresh = self.sid not in store.sessions
                 if fresh:
                     self.sid = uuid.uuid4().hex
@@ -206,6 +216,19 @@ def make_handler(store):
             self.send_response(status)
             if fresh:
                 self.send_header("Set-Cookie", "4DSID_Mock=%s; Path=/; HttpOnly" % self.sid)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def control(self, name):
+            store.log.pop()
+            if name == "reset":
+                store.reset()
+            elif name == "expire":
+                store.sessions.clear()
+            data = json.dumps({"seats": sum(store.sessions.values()), "sets": len(store.sets),
+                               "requests": len(store.log)}).encode()
+            self.send_response(200)
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
@@ -289,13 +312,28 @@ def make_handler(store):
                             raise Fault(200, f.body["__ERROR"][0]["message"], f.body["__ERROR"][0]["errCode"])
                         raise
                 return {"__ENTITIES": out} if isinstance(items, list) else out[0]
-            if rest[:1] == ["$entityset"]:
+            if len(rest) == 3 and rest[1] == "$entityset":      # {class}/{function}/$entityset/{id}
+                rest, on_set = rest[:1], rest[2]
+                if on_set not in store.sets:
+                    raise Fault(404, "Entity set not found", 1600)
+                keys = list(store.sets[on_set])
+            elif rest[:1] == ["$entityset"]:
                 if rest[1] not in store.sets:
                     raise Fault(404, "Entity set not found", 1600)
                 if q.get("$method") == "release":
                     del store.sets[rest[1]]
                     return {"ok": True}
                 keys = list(store.sets[rest[1]])
+                if "$logicOperator" in q:
+                    if q["$otherCollection"] not in store.sets:
+                        raise Fault(404, "Entity set not found", 1600)
+                    other, op = store.sets[q["$otherCollection"]], q["$logicOperator"].upper()
+                    if op == "INTERSECT":
+                        return bool(set(keys) & set(other))
+                    keys = {"AND": [k for k in keys if k in other], "EXCEPT": [k for k in keys if k not in other],
+                            "OR": keys + [k for k in other if k not in keys]}[op]
+                if q.get("$clean") == "true":
+                    keys = [k for k in keys if k in store.data[cls]]
             else:
                 keys = list(store.data[cls])
             if "$filter" in q:
@@ -327,6 +365,10 @@ def make_handler(store):
             page = [store.render(cls, k, self.columns(q)) if k in store.data[cls] else None
                     for k in keys[first:first + top]]
             out = {"__entityModel": cls, "__COUNT": len(keys), "__SENT": len(page), "__FIRST": first, "__ENTITIES": page}
+            if q.get("$queryplan") == "true":
+                out["__queryPlan"] = {"item": "%s.%s" % (cls, q["$filter"])}
+            if q.get("$querypath") == "true":
+                out["__queryPath"] = {"steps": [{"description": q["$filter"], "time": 0, "recordsfounds": len(keys)}]}
             if q.get("$method") == "entityset":
                 sid = uuid.uuid4().hex.upper()
                 store.sets[sid] = keys

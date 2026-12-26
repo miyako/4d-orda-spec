@@ -3,13 +3,17 @@
 Rules, test vectors and a mock server for libraries that query and update a 4D datastore over REST.
 **Unofficial; not affiliated with 4D.** ORDA and 4D are 4D's names.
 
-| Language | Repo | State |
+| Language | Repo | Tested on |
 |---|---|---|
-| Python | `orda-python` | working prototype |
-| PHP | `orda-php` | working prototype |
-| .NET | `orda-dotnet` | API sketch: [ports/dotnet.md](ports/dotnet.md) |
-| Swift | `orda-swift` | API sketch: [ports/swift.md](ports/swift.md) |
-| C | `orda-c` | API sketch: [ports/c.md](ports/c.md) |
+| Python | `orda-python` | Python 3.13, Linux |
+| PHP | `orda-php` | PHP 8.3, Linux |
+| Go | `orda-go` | Go 1.27, Linux |
+| Rust | `orda-rust` | Rust 1.100, Linux |
+| .NET | `orda-dotnet` | .NET 8, Linux |
+| Swift | `orda-swift` | Swift 6.1, Linux; not yet built on Apple platforms |
+| C | `orda-c` | gcc and clang, Linux |
+
+All are working prototypes.
 
 **Not yet verified against a real 4D server.** The mock was written from 4D's public documentation. To check
 a server, run `python3 -m orda.probe` from `orda-python`.
@@ -24,6 +28,9 @@ These are native clients: PDO-style API, 4D query syntax, no SQL. They are not P
 | `:named` and positional parameters | same; converted to 4D's `:1` + `$params` |
 | N->1 `JOIN` | dotted path: `employer.name` |
 | cursor | entity set on the server, released automatically |
+| scrollable cursor, reusing a result | `select()`: a Selection to page, sort, filter and combine |
+| `UNION`, `INTERSECT`, `EXCEPT` in one class | `union`, `intersection`, `difference` on Selections |
+| `EXPLAIN` | `explain()` |
 | `INSERT`, `UPDATE` by key | `insert`, `update` (optimistic locking built in) |
 | `DELETE WHERE` | `delete_where` |
 | `SUM`, `COUNT`, ... | `compute`: one function on one attribute |
@@ -39,19 +46,50 @@ Method names are the Python ones; other languages follow their own naming style.
 
 1. **One session, many processes.** The session cookie is the login, may hold a 4D licence, and lives at
    least 60 minutes. Persist it, and hold a lock while logging in, so that expiry does not make every
-   worker open its own. Never save the guest cookie that arrives with a 401.
-2. **`__ERROR` wins over everything.** The documented `$atomic` failure carries `__STATUS.success: true`
+   worker open its own.
+2. **A saved session belongs to one server and one login.** Look it up by something derived from the full
+   credentials, password included, so that a wrong password finds nothing. Do not store the password or a
+   plain hash of it: the reference clients use PBKDF2 with a random key kept beside the sessions. Create
+   files readable by their owner only.
+3. **Save a session only once it is proven**, by a successful request that a guest could not have made. A
+   401 hands out a guest cookie, `$catalog/$all` answers guests, and `authentify()` returns HTTP 200 for a
+   wrong password.
+4. **`__ERROR` wins over everything.** The documented `$atomic` failure carries `__STATUS.success: true`
    next to `__ERROR`. Check the body even on HTTP 200.
-3. **Values travel in `$params`, never in the filter.** Inside it `'` is `\u0027` and `"` is `\u0022`.
-4. **`@` is a wildcard for `=`, even in bound values.** `email = :1` bound to `@` matches every row. Use
+5. **Values travel in `$params`, never in the filter.** Inside it `'` is `\u0027` and `"` is `\u0022`.
+6. **`@` is a wildcard for `=`, even in bound values.** `email = :1` bound to `@` matches every row. Use
    `===` for exact matches, above all for logins and e-mail addresses. The client does not rewrite `=`,
    because 4D developers rely on it.
-5. **Page through an entity set**, not with bare `$skip`, or rows shift while they are read. Entities
+7. **Page through an entity set**, not with bare `$skip`, or rows shift while they are read. Entities
    deleted meanwhile come back empty and are skipped.
-6. **Never repeat a write automatically** after a network failure.
-7. **A lost session loses its locks.** Report it; do not silently log in again.
-8. **Dates** are sent as `d!m!yyyy`, which carries no time zone; `0!0!0` is null.
-9. **Unfetched values stay visible.** `Ref` and `Deferred` instead of surprise requests.
+8. **Never repeat a write automatically** after a network failure.
+9. **A lost session loses its locks.** Report it; do not silently log in again.
+10. **Dates** are sent as `d!m!yyyy`, which carries no time zone; `0!0!0` is null.
+11. **Unfetched values stay visible.** `Ref` and `Deferred` instead of surprise requests.
+12. **Selections are immutable.** Every operation makes a new entity set and leaves the old one alone. Give
+    each a way to be released, and never let a cursor release a set that a Selection owns.
+13. **Integers stay exact.** Read `long`/`long64` into a 64-bit integer, never through a double, which loses
+    precision above 2^53. A value that does not fit becomes text, not a rounded number. `number` is a double.
+14. **Types follow relations.** `staff.hired` is a date because `hired` is one in the class that `staff` leads to
+    (`EmployeeSelection` means `Employee`), and gives one value per entity.
+15. **In a concurrent client, ignore a cookie that arrives late.** If the session changed while a request was under
+    way, its `Set-Cookie` belongs to a guest and must not replace the new login. Allow one login at a time.
+16. **Large files are streamed**, both ways. Rewind the upload if a 401 makes you send it again, and never
+    write an error page into the caller's file.
+
+## 4D versions
+
+| Feature | From | What a client does |
+|---|---|---|
+| Calling data model functions | 18 R4 | must be marked `exposed` since 18 R5 |
+| Force login by default, `authentify()` | 20 R6 | older or converted projects may need `login="directory"` |
+| `$singleton` | 20 R6 | server error on older versions |
+| Functions over GET (`onHTTPGet`) | 20 R7 | not used: calls are always POST |
+| `POST {class}/$entityset/$release` | 21 R4 | falls back to the older `GET ...?$method=release` |
+| Limits on entity sets (`Session.quotas`) | 21 R4 | release Selections early; a full quota is a server error |
+| `Class[key]` addressing | not documented | used if the catalog reports `supportJSONEntityKey`, else `Class(key)` |
+
+Sources: 4D's release notes, documentation and blog. Detect features where possible; do not compare version numbers.
 
 ## Still unverified (the probe covers those marked *)
 
@@ -61,6 +99,12 @@ Method names are the Python ones; other languages follow their own naming style.
 - the response shape of a multi-entity save; `__ENTITIES` and a bare list are both accepted
 - non-atomic `save_many`: one failure raises, although other items may have been saved. The payload is on the exception
 - 4D Time attributes are returned as sent, with no conversion
+- * `$filter` on an existing entity set together with `$method=entityset`: documented separately, combined by 4D's web client
+- * whether `$queryplan` and `$querypath` can be asked for in one request
+- * the shape of an `INTERSECT` reply; a bare boolean and `{"result": ...}` are both accepted
+- whether entity sets survive a new login; until known, treat a Selection as lost with its session
+- how `long64` values beyond 2^53 are written by the server
+- brackets in `Class[key]`: Swift's `URL` can only send them as `%5B` and `%5D`; all other clients send them as they are
 - primary keys containing `/`, brackets or quotes; the escaping comes from observing 4D's web client
 
 ## Undocumented requests
@@ -75,10 +119,11 @@ key-escaping rule and the logout request were learned by reading it.
 1. Implement the encoding rules and pass every case in `conformance/vectors.json`.
 2. Implement the connection, then the statement, against `python3 conformance/mock4d.py`. Run it again with
    `--legacy`, which behaves like servers before 4D 21 R4.
-3. Copy the scenarios in `orda-python/tests/test_orda.py`.
+3. Copy the scenarios from an existing client's tests, including the one where twelve workers find an expired session
+   and must end up with one login. `/mock/expire` and `/mock/state` on the mock server are for that.
 
 Write each client natively. HTTP and JSON are available everywhere, and one compiled core wrapped by every
 language would bring back the per-platform builds that PDO_4D needed.
 
-Each language repo keeps a copy of `conformance/` in `tests/spec/`, so it can be tested alone. Change files here
-first, then copy them across.
+Each language repo keeps a copy of `conformance/`, so it can be tested alone. Change files here first, commit, and run
+`sh sync.sh`, which copies them into the client repos beside this one.
