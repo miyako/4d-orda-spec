@@ -10,7 +10,7 @@ Unofficial rules, test vectors and a mock server for libraries that query and up
 | Rust | [`orda-rust`](https://github.com/miyako/4d-orda-rust/) | Rust 1.100, Linux |
 | .NET | [`orda-dotnet`](https://github.com/miyako/4d-orda-dotnet/) | .NET 8, Linux |
 | Swift | [`orda-swift`](https://github.com/miyako/4d-orda-swift/) | Swift 6.1, Linux; not yet built on Apple platforms |
-| C | [`orda-c`]() | gcc and clang, Linux |
+| C | [`orda-c`](https://github.com/miyako/4d-orda-c/) | gcc and clang, Linux |
 
 All are working prototypes.
 
