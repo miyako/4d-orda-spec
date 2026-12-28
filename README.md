@@ -1,7 +1,6 @@
 # ORDA client spec
 
-Rules, test vectors and a mock server for libraries that query and update a 4D datastore over REST.
-**Unofficial; not affiliated with 4D.** ORDA and 4D are 4D's names.
+Unofficial rules, test vectors and a mock server for libraries that query and update a 4D datastore over REST.
 
 | Language | Repo | Tested on |
 |---|---|---|
