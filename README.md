@@ -68,7 +68,8 @@ Method names are the Python ones; other languages follow their own naming style.
    because 4D developers rely on it.
 7. **Page through an entity set**, not with bare `$skip`, or rows shift while they are read. Entities
    deleted meanwhile come back empty and are skipped.
-8. **Never repeat a write automatically** after a network failure.
+8. **Never repeat a write automatically** after a network failure. Check that the HTTP library does not either: when a
+   kept-alive connection drops, libcurl sends any POST again by itself, and .NET one without a body.
 9. **A lost session loses its locks.** Report it; do not silently log in again.
 10. **Dates** are sent as `d!m!yyyy`, which carries no time zone; `0!0!0` is null.
 11. **Unfetched values stay visible.** `Ref` and `Deferred` instead of surprise requests.
@@ -123,6 +124,8 @@ key-escaping rule and the logout request were learned by reading it.
    `--legacy`, which behaves like servers before 4D 21 R4.
 3. Copy the scenarios from an existing client's tests, including the one where twelve workers find an expired session
    and must end up with one login. `/mock/expire` and `/mock/state` on the mock server are for that.
+4. Test rule 8 against `python3 conformance/drop.py`, which answers a GET, then hangs up on a POST without a reply. It
+   prints its port, and logs each request to stderr: after a GET and a write, the write must be there once.
 
 Write each client natively. HTTP and JSON are available everywhere, and one compiled core wrapped by every
 language would bring back the per-platform builds that PDO_4D needed.
